@@ -1,6 +1,8 @@
 """Engine settings that are always forced, whatever intensity preset is applied.
 Kept here (not inside run_engine.py) so they can be tested without starting the engine."""
 
+from core import preset_overrides
+
 POPUP_BEHAVIOR = {"timer_only": False, "rmb_drag": False}
 _installed = False
 
@@ -20,6 +22,8 @@ def effective_cfg(ae_settings, presets):
     cfg = next((dict(bundle) for preset_name, bundle in presets if preset_name == name), None)
     if cfg is None:
         cfg = dict(ae_settings.get("edgeware_cfg") or {})
+    else:
+        cfg = preset_overrides.merged(cfg, preset_overrides.get(ae_settings, name))   # the user's right-click edits
     cfg.setdefault("movingChance", 0)
     cfg.setdefault("movingSpeed", 3)
     return cfg

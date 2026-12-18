@@ -60,6 +60,7 @@ DEFAULTS = {
     "min_image_px": 300,           # pictures with a shorter side under this are dropped (0 = keep all)
     "last_preset": "",            # picked again next launch
     "custom_cfg": {},             # the Custom intensity's own values
+    "preset_overrides": {},       # edits to the four built-in intensity presets: {preset name: {key: value}}
     "corruption_speedup_percent": 20,   # how much each timed speed-up shortens the popup delay
 }
 

@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ae_settings.preset import Preset, load_presets, save_presets
 from ae_settings.preset_io import export_preset, import_presets
 from ae_settings.settings import load_settings, save_settings
-from core import custom_intensity, monitors, ssl_fix, updater, engine_control, file_log, media_caps, min_size, startup_shortcut, video_tidy
+from core import custom_intensity, preset_overrides, monitors, ssl_fix, updater, engine_control, file_log, media_caps, min_size, startup_shortcut, video_tidy
 from core.api_keys import ALL_FIELDS, build_source_kwargs
 from core.win_dpi import apply_tk, enable, scale_px
 from core.engine_launch import start_engine
@@ -29,6 +29,7 @@ from core.scheduler import ScrapeScheduler
 from core.source_registry import SOURCE_REGISTRY
 from gui import theme
 from gui.first_run_dialog import FirstRunDialog
+from gui.intensity_editor import IntensityEditorDialog
 from gui.preset_editor import PresetEditorDialog
 from gui.style import ColumnList, DropMenu, FlatButton, FlatEntry, TabBar, Toggle, mix, style_scrollbar
 from gui.widgets import ScrollFrame
@@ -135,14 +136,15 @@ class AutoedgewareGUI(tk.Tk):
             self._load_preset_into_fields(self._find_preset(self.selected_name.get()))
 
         applied = s.get("edgeware_cfg_name")
-        fresh = next((dict(b) for n, b in theme.INTENSITY_PRESETS if n == applied), None)
+        fresh = self._intensity_bundle(applied)
         if fresh is not None:
             s["edgeware_cfg"] = fresh      # a bundle saved by an older version may hold old values (moving popups)
+        self._refresh_intensity_labels()
         if applied in self._intensity_buttons:
             self._highlight_intensity_button(applied)
         elif not s.get("edgeware_cfg"):
-            default_name, default_values = theme.INTENSITY_PRESETS[0]
-            self._apply_intensity(default_name, default_values)
+            default_name = theme.INTENSITY_PRESETS[0][0]
+            self._apply_intensity(default_name, self._intensity_bundle(default_name))
 
         self._refresh_buttons()
         self.after(80, self._fit_height)
@@ -307,8 +309,8 @@ class AutoedgewareGUI(tk.Tk):
         grid = tk.Frame(ibody, bg=pal["panel"])
         grid.pack(fill="x")
         self._intensity_buttons = {}
-        entries = [(name, lambda n=name, v=values: self._apply_intensity(n, v))
-                   for name, values in theme.INTENSITY_PRESETS]
+        entries = [(name, lambda n=name: self._apply_intensity(n, self._intensity_bundle(n)))
+                   for name, _values in theme.INTENSITY_PRESETS]
         entries.append((CUSTOM, self._use_custom))
         for idx, (name, cmd) in enumerate(entries):
             label = "Custom..." if name == CUSTOM else name
@@ -317,9 +319,12 @@ class AutoedgewareGUI(tk.Tk):
             b.grid(row=idx // 2, column=idx % 2, sticky="we", padx=(0 if idx % 2 else 0, 6 if idx % 2 == 0 else 0),
                    pady=(0, 6))
             self._intensity_buttons[name] = b
+            if name != CUSTOM:
+                b.bind("<Button-3>", lambda _e, n=name: self._edit_intensity(n))   # right-click: edit this preset
         grid.grid_columnconfigure(0, weight=1)
         grid.grid_columnconfigure(1, weight=1)
-        self._hint(ibody, "Custom... opens the Popups tab, where you set every value yourself.").pack(anchor="w")
+        self._hint(ibody, "Right-click a level to edit its values. "
+                          "Custom... opens the Popups tab, where you set every value yourself.").pack(anchor="w")
 
     # ---------- small layout helpers for the settings tabs ----------
 
@@ -759,6 +764,37 @@ class AutoedgewareGUI(tk.Tk):
         self.settings["edgeware_cfg_name"] = name
         self._highlight_intensity_button(name)
         self._notify(f"Intensity: {name}. Save to keep it.")
+
+    def _intensity_bundle(self, name):
+        """A built-in preset's values with the user's right-click edits on top (None if there is no such preset)."""
+        base = next((dict(b) for n, b in theme.INTENSITY_PRESETS if n == name), None)
+        return None if base is None else preset_overrides.merged(base, preset_overrides.get(self.settings, name))
+
+    def _refresh_intensity_labels(self):
+        for name, btn in self._intensity_buttons.items():
+            if name != CUSTOM:
+                edited = bool(preset_overrides.get(self.settings, name))
+                btn.configure(text=f"{name} (edited)" if edited else name)
+
+    def _edit_intensity(self, name):
+        base = next((dict(b) for n, b in theme.INTENSITY_PRESETS if n == name), None)
+        if base is None:
+            return
+        IntensityEditorDialog(self, self.pal, name, base, preset_overrides.get(self.settings, name),
+                              lambda overrides, n=name: self._save_intensity_edits(n, overrides))
+
+    def _save_intensity_edits(self, name, overrides):
+        store = dict(self.settings.get("preset_overrides") or {})
+        if overrides:
+            store[name] = overrides
+        else:
+            store.pop(name, None)
+        self.settings["preset_overrides"] = store
+        if self.settings.get("edgeware_cfg_name") == name:     # it is the picked level: use the new values now
+            self.settings["edgeware_cfg"] = self._intensity_bundle(name)
+        self._refresh_intensity_labels()
+        self.save()                                            # also updates running popups
+        self._notify(f"'{name}' updated and saved.")
 
     def _highlight_intensity_button(self, name):
         for btn_name, btn in self._intensity_buttons.items():
